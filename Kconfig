@@ -1,0 +1,332 @@
+# SPDX-License-Identifier: MPL-2.0
+menu "p4-psx-hal"
+
+config P4HAL_PROVENANCE_CHECK
+    bool "Run tools/check-provenance.sh at configure time"
+    default y
+    help
+        Fails the build if any HAL source references console SDK headers,
+        decompiled library code, or lacks an MPL-2.0 SPDX header.
+
+config P4HAL_DISPLAY_USE_PPA
+    bool "Use PPA hardware SRM scaling for the panel"
+    default y
+    help
+        Scale the PSX display window (e.g. 320x240 -> 800x600) with the
+        ESP32-P4 Pixel Processing Accelerator; disable for CPU scaling.
+
+config P4HAL_USB_PAD
+    bool "USB host HID keyboard as controller 1"
+    default y
+
+menu "GPU / 2D-DMA / PIE"
+    config P4HAL_PIE_SIMD
+        bool "Enable ESP32-P4 128-bit PIE SIMD kernels (Fill/Blend/Gouraud/Scanout)"
+        depends on IDF_TARGET_ESP32P4
+        default y
+        help
+            Uses xesppie + xesploop assembly kernels in gpu/p4hal_pie.S for 8-pixel
+            fills (up to 9.67x), 4-mode semi-transparent blends (5.97x-9.68x),
+            long Gouraud spans (4.71x for n >= 32), and BGR5551->RGB565 scanout
+            (1.63x PSRAM / 3.91x SRAM).
+
+    config P4HAL_DUAL_CORE_RASTER
+        bool "Enable dual-core dynamic work-stealing stripe rasterization"
+        default y
+        help
+            Splits the active draw area into fine-grained horizontal stripes claimed
+            dynamically via atomic_fetch_add by Core 0 and a Core 1 worker task.
+            Achieves 1.86x-1.96x scaling (0 voices) and 1.34x+ even under 24-voice
+            SPU preemption with 0 audio overruns.
+
+    config P4HAL_STRIPE_ROWS
+        int "Horizontal rows per dynamic rasterization stripe"
+        depends on P4HAL_DUAL_CORE_RASTER
+        range 8 32
+        default 12
+        help
+            Number of scanlines per work-stealing stripe job. 8-16 rows gives
+            fine-grained load balance between Core 0 and Core 1 (especially when
+            Core 1 also runs real-time SPU audio).
+
+    config P4HAL_RASTER_WORKER_PRIO
+        int "Core 1 rasterization worker task priority"
+        depends on P4HAL_DUAL_CORE_RASTER
+        range 1 20
+        default 5
+        help
+            Must be strictly lower than the Core 1 I2S/SPU audio task priority so
+            real-time audio never suffers underruns.
+
+    config P4HAL_SRAM_HOT_FB
+        bool "Enable 150 KiB internal HP SRAM Hot-Framebuffer with 2D-DMA writeback"
+        depends on IDF_TARGET_ESP32P4
+        default y
+        help
+            Allocates a 320x240x2B (150 KiB) framebuffer hot block in zero-wait
+            internal HP SRAM and writes back to PSRAM VRAM via 2D-DMA (~0.30 ms).
+            Recommended together with CONFIG_CACHE_L2_CACHE_128KB=y.
+
+    config P4HAL_DMA2D_TCACHE
+        bool "Enable 2D-DMA 4bpp texture band cache in internal HP SRAM"
+        depends on IDF_TARGET_ESP32P4
+        default y
+        help
+            Prefetches and pins active 64-row 4bpp PSX texture bands into internal
+            HP SRAM via 2D-DMA before parallel dual-core rasterization.
+
+    config P4HAL_TCACHE_SLOTS
+        int "Maximum 2D-DMA texture band cache slots"
+        depends on P4HAL_DMA2D_TCACHE
+        range 4 32
+        default 16
+        help
+            Number of 64-row texture band slots (8 KiB each when packed, 16 KiB
+            each when unpacked to 8bpp). Allocation automatically caps to preserve
+            at least 112 KiB of free internal SRAM.
+
+    config P4HAL_TCACHE_UNPACK_8BPP
+        bool "Pre-unpack cached 4bpp texture bands to 8bpp for single-lbu sampling"
+        depends on P4HAL_DMA2D_TCACHE
+        default n
+        help
+            Unpacks each cached 64x64 4bpp band (8 KiB) into 256x64 8bpp (16 KiB)
+            on miss, speeding up 4bpp textured inner loops by ~9-19% (CRC MATCH)
+            at 2x SRAM per slot. Recommended with CONFIG_CACHE_L2_CACHE_128KB=y.
+
+    config P4HAL_DMA2D_VRAM_OPS
+        bool "Offload LoadImage and MoveImage to hardware 2D-DMA"
+        depends on IDF_TARGET_ESP32P4
+        default y
+        help
+            Uses 2D-DMA M2M transfers for non-overlapping LoadImage (1.71x) and
+            MoveImage (2.37x) rectangles >= 1024 pixels with 128-byte cache sync.
+
+    config P4HAL_SPU_PIE_MIX
+        bool "Use PIE 128-bit SIMD saturating stereo mixing in p4hal_spu.c"
+        depends on IDF_TARGET_ESP32P4 && P4HAL_PIE_SIMD
+        default y
+        help
+            Accelerates 24-voice block mixing in Psyz_SpuPullSamples() with
+            esp.vadd.s16 + esp.lp.setup (11.64x faster mix stage).
+
+    config P4HAL_FAST_MOD5_LUT
+        bool "Use 1 KiB 5-bit modulation LUT (mod5_lut[32][32]) instead of sat5[64]"
+        default n
+        help
+            Replaces per-pixel (tex5 * col8) >> 7 multiply with a 5-bit LUT lookup
+            (+6% textured rasterizer speed, max channel error <= 2 LSB). Disable
+            for 100% bit-exact CRC matching.
+
+endmenu
+
+menu "Board: WT9932P4-TINY"
+
+    menu "MIPI DSI LCD (EK79007 7-inch 1024x600)"
+
+        config P4HAL_LCD_RST_GPIO
+            int "LCD reset GPIO (-1 to disable)"
+            range -1 54
+            default 27
+
+        config P4HAL_LCD_BL_GPIO
+            int "LCD backlight PWM GPIO (-1 to disable)"
+            range -1 54
+            default 26
+
+        config P4HAL_LCD_BL_ACTIVE_HIGH
+            bool "Backlight is active high"
+            default y
+
+        config P4HAL_LCD_BL_DEFAULT_BRIGHTNESS
+            int "Backlight brightness (%)"
+            range 1 100
+            default 80
+
+        config P4HAL_LCD_BL_PWM_FREQ_HZ
+            int "Backlight PWM frequency (Hz)"
+            range 100 40000
+            default 5000
+
+        config P4HAL_LCD_MIPI_PHY_LDO_CHAN
+            int "MIPI DSI PHY internal LDO channel (-1 to disable)"
+            range -1 4
+            default 3
+
+        config P4HAL_LCD_MIPI_PHY_LDO_VOLTAGE_MV
+            int "MIPI DSI PHY LDO voltage (mV)"
+            range 1800 3300
+            default 2500
+
+        config P4HAL_LCD_H_RES
+            int "Horizontal resolution"
+            default 1024
+
+        config P4HAL_LCD_V_RES
+            int "Vertical resolution"
+            default 600
+
+        config P4HAL_LCD_DPI_CLK_MHZ
+            int "DPI pixel clock (MHz)"
+            range 20 80
+            default 48
+
+        config P4HAL_LCD_MIPI_LANE_BITRATE_MBPS
+            int "MIPI DSI lane bit rate (Mbps)"
+            range 400 1500
+            default 1000
+
+        config P4HAL_LCD_HSYNC_PULSE_WIDTH
+            int "HSYNC pulse width"
+            default 10
+
+        config P4HAL_LCD_HSYNC_BACK_PORCH
+            int "HSYNC back porch"
+            default 160
+
+        config P4HAL_LCD_HSYNC_FRONT_PORCH
+            int "HSYNC front porch"
+            default 160
+
+        config P4HAL_LCD_VSYNC_PULSE_WIDTH
+            int "VSYNC pulse width"
+            default 1
+
+        config P4HAL_LCD_VSYNC_BACK_PORCH
+            int "VSYNC back porch"
+            default 23
+
+        config P4HAL_LCD_VSYNC_FRONT_PORCH
+            int "VSYNC front porch"
+            default 12
+    endmenu
+
+
+    menu "I2S audio DAC"
+
+        config P4HAL_I2S_PIN_WSEL
+            int "I2S WS / LRCK GPIO"
+            range 0 54
+            default 13
+
+        config P4HAL_I2S_PIN_DOUT
+            int "I2S data out GPIO (DAC DIN)"
+            range 0 54
+            default 14
+
+        config P4HAL_I2S_PIN_BCLK
+            int "I2S BCLK GPIO"
+            range 0 54
+            default 15
+
+        config P4HAL_I2S_SAMPLE_RATE
+            int "Output sample rate (Hz)"
+            range 11025 48000
+            default 44100
+
+        config P4HAL_I2S_SLOT_32BIT
+            bool "Use 32-bit slots (BCLK = 64 x fs)"
+            default y
+    endmenu
+
+    menu "SDMMC card (slot 1, 4-bit)"
+
+        config P4HAL_SDMMC_PIN_CLK
+            int "CLK GPIO"
+            range 0 54
+            default 23
+
+        config P4HAL_SDMMC_PIN_CMD
+            int "CMD GPIO"
+            range 0 54
+            default 39
+
+        config P4HAL_SDMMC_PIN_D0
+            int "DAT0 GPIO"
+            range 0 54
+            default 22
+
+        config P4HAL_SDMMC_PIN_D1
+            int "DAT1 GPIO"
+            range 0 54
+            default 21
+
+        config P4HAL_SDMMC_PIN_D2
+            int "DAT2 GPIO"
+            range 0 54
+            default 37
+
+        config P4HAL_SDMMC_PIN_D3
+            int "DAT3 GPIO"
+            range 0 54
+            default 38
+
+        config P4HAL_SDMMC_LDO_CHAN_ID
+            int "On-chip LDO channel for SD I/O power (-1 to disable)"
+            range -1 4
+            default 4
+
+        config P4HAL_SDMMC_TARGET_FREQ_KHZ
+            int "Target card clock (kHz): 50000 = SDIO200/4 with phase probe, 40000 = driver default"
+            range 20000 50000
+            default 50000
+    endmenu
+
+    menu "M5 ATOM Matrix DualShock 4 (I2C v2)"
+
+        config P4HAL_ATOM_DS4_ENABLE
+            bool "Enable M5 ATOM Matrix DualShock 4 I2C gamepad"
+            default y
+            help
+                Poll an M5Stack ATOM Matrix running the I2C v2 DualShock 4
+                bridge (address 0x42) and merge its button state into the
+                PSX digital pad input.
+
+        config P4HAL_ATOM_I2C_PORT
+            int "I2C master port (0 or 1)"
+            depends on P4HAL_ATOM_DS4_ENABLE
+            range 0 1
+            default 0
+
+        config P4HAL_ATOM_I2C_SDA_GPIO
+            int "I2C SDA GPIO (connect to ATOM G26)"
+            depends on P4HAL_ATOM_DS4_ENABLE
+            range 0 54
+            default 11
+
+        config P4HAL_ATOM_I2C_SCL_GPIO
+            int "I2C SCL GPIO (connect to ATOM G32)"
+            depends on P4HAL_ATOM_DS4_ENABLE
+            range 0 54
+            default 12
+
+        config P4HAL_ATOM_I2C_ADDR
+            hex "M5 ATOM Matrix I2C 7-bit address"
+            depends on P4HAL_ATOM_DS4_ENABLE
+            range 0x08 0x77
+            default 0x42
+
+        config P4HAL_ATOM_I2C_FREQ_HZ
+            int "I2C bus clock frequency (Hz)"
+            depends on P4HAL_ATOM_DS4_ENABLE
+            range 10000 400000
+            default 25000
+            help
+                25 kHz is reliable over jumper wires using only internal
+                pull-ups. Can be increased to 100 kHz with external 4.7k
+                pull-up resistors on SDA and SCL to 3.3V.
+
+        config P4HAL_ATOM_POLL_PERIOD_MS
+            int "ATOM poll period (ms)"
+            depends on P4HAL_ATOM_DS4_ENABLE
+            range 20 100
+            default 33
+            help
+                Polling period in milliseconds. Each transaction includes a
+                15 ms slave reply preparation delay, so 33 ms (~30 Hz) matches
+                a 30 FPS game cadence while keeping I2C transfers reliable.
+    endmenu
+
+endmenu
+
+endmenu

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MPL-2.0
+# Keep the PIE kernels in zero-wait IRAM.  Hot C paths are tagged with
+# P4HAL_IRAM / IRAM_ATTR in the sources; bulk VRAM and SPU RAM use
+# EXT_RAM_BSS_ATTR so they land in PSRAM.
+[mapping:p4_psx_hal]
+archive: libp4-psx-hal.a
+entries:
+    p4hal_pie (noflash_text)

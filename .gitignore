@@ -1,0 +1,7 @@
+build/
+build-host/
+build_*/
+sdkconfig
+sdkconfig.old
+managed_components/
+*.mcd

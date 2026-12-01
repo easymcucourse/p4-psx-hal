@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+version: "0.1.0"
+description: "PlayStation-compatible hardware layer for ESP32-P4 (GP0 rasteriser, COP2 GTE, SPU, CD image, board IO)"
+license: "MPL-2.0"
+targets:
+  - esp32p4
+dependencies:
+  idf:
+    version: ">=5.5.0"
+  espressif/esp_lcd_ek79007: "^1.0.0"
+  espressif/usb_host_hid: "^1.0.0"
