@@ -1756,6 +1756,34 @@ static int gp0_command_words(uint32_t w0) {
     }
 }
 
+size_t p4hal_gpu_gp0_packet_words(const uint32_t* words, size_t avail) {
+    if (avail == 0) return 1;
+    uint32_t w0 = words[0];
+    uint32_t c = w0 >> 24;
+    size_t need;
+    if ((c >> 5) == 2 && (c & 0x08)) {
+        /* poly-line: v0 then ([colour] vertex)* until 5xxx5xxxh */
+        bool gouraud = (c & GOURAUD) != 0;
+        size_t i = 2;              /* command + first vertex */
+        bool expect_color = gouraud;
+        while (i < avail) {
+            uint32_t w = words[i];
+            if ((w & 0xF000F000u) == 0x50005000u && (i > 2 || !gouraud || expect_color))
+                return i + 1;
+            i++;
+            if (gouraud) expect_color = !expect_color;
+        }
+        return avail;
+    }
+    need = (size_t)gp0_command_words(w0);
+    if ((c >> 5) == 5 && avail >= 3) {
+        uint32_t w = ((words[2] & 0xFFFF) - 1) & 0x3FF;
+        uint32_t h = (((words[2] >> 16) & 0xFFFF) - 1) & 0x1FF;
+        need += ((w + 1) * (h + 1) + 1) / 2;
+    }
+    return need > avail ? avail : need;
+}
+
 static void gp0_env(uint32_t w) {
     switch (w >> 24) {
     case 0xE1:

@@ -69,6 +69,13 @@ void p4hal_gpu_gp0(uint32_t word);
 /* Write `n` consecutive GP0 words (one or more complete or partial commands). */
 void p4hal_gpu_gp0_block(const uint32_t* words, size_t n);
 
+/* Number of words the GP0 command starting at `words[0]` occupies, looking
+ * at no more than `avail` words.  Poly-lines (48h..5Fh) are measured up to
+ * and including their 5xxx5xxxh terminator; CPU->VRAM transfers (A0h)
+ * include their pixel payload.  Returns `avail` if the command is
+ * truncated, and 1 for an empty input or a one-word command. */
+size_t p4hal_gpu_gp0_packet_words(const uint32_t* words, size_t avail);
+
 /* Write one GP1 (display control) word. */
 void p4hal_gpu_gp1(uint32_t word);
 

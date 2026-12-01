@@ -114,6 +114,17 @@ int main(void) {
         CHECK_EQ(px(3, 300), 0x7C00);
     }
 
+    /* packet sizing used by SDK-level adapters */
+    CHECK_EQ(p4hal_gpu_gp0_packet_words(tri, 4), 4);
+    CHECK_EQ(p4hal_gpu_gp0_packet_words(tile, 3), 3);
+    CHECK_EQ(p4hal_gpu_gp0_packet_words(pl, 5), 5);
+    CHECK_EQ(p4hal_gpu_gp0_packet_words(up, 5), 5);     /* A0h 2x2 = 3 + 2 */
+    CHECK_EQ(p4hal_gpu_gp0_packet_words(tri, 2), 2);    /* truncated */
+    uint32_t gt[9] = {0x3C000000, 0, 0, 0, 0, 0, 0, 0, 0}; /* textured Gouraud quad = 12 */
+    CHECK_EQ(p4hal_gpu_gp0_packet_words(gt, 9), 9);
+    uint32_t gt4[12] = {0x3C000000};
+    CHECK_EQ(p4hal_gpu_gp0_packet_words(gt4, 12), 12);
+
     /* GP1 display control */
     p4hal_gpu_gp1(0x05000000 | (240u << 10) | 0u);
     p4hal_gpu_gp1(0x08000001);                     /* 320 wide */
